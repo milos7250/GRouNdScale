@@ -24,6 +24,7 @@
 
 - Use hyphenated option names from `src/custom_parser.py`, including `--create-grn`, `--benchmark-grn`, and `--optimize-hyperparameters`; older docs may show underscores.
 - Each CLI run creates the configured output directory and copies an interpolated config there. Do not assume an omitted generation path is required: it defaults to `simulated.h5ad` under that output directory.
+- Ranges in `HO ...` config sections are `(minimum maximum scale)`, the scale one of `linear`, `log`, `log1m` (1 - x log-uniform, for Adam's betas) or `pow2` (powers of 2 only). Without a scale, `default_scale` in `src/hyperparameter_optimization.py` decides (log for learning rates, batch size, critic iterations, labeler interval and lambda; log1m for the betas; linear otherwise). Configs in the repo name the scale explicitly.
 - Preprocessing must run before training and produces library-size-normalized data. Causal GAN training additionally requires the pickled causal graph and its pretrained controller unless configured otherwise.
 
 ## HPC And Containers

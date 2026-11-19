@@ -538,15 +538,48 @@ example, ``[HO Training]`` resolves values into ``[Training]`` and
 .. code-block:: ini
 
     [HO Training]
-    batch size = (16 128)
-    critic iterations = (1 10)
+    batch size = (16 2048 log)
+    critic iterations = (1 15 log)
+
+    [HO Model]
+    critic layers = (768 1280 linear) (384 768 linear) (128 384 linear)
+
+    [HO Optimizer]
+    beta1 = (0.5 0.99 log1m)
+    beta2 = (0.9 0.9999 log1m)
 
     [HO Learning Rate]
-    generator initial = (1e-5 1e-3)
-    critic initial = (1e-5 1e-3)
+    generator initial = (1e-4 1e-1 log)
+    critic initial = (1e-4 1e-1 log)
 
-Tuple values define Optuna ranges. A blank ``HO`` will skip that parameter
-and use the default value from the config file. Each trial is
+Each value is an Optuna range, ``(minimum maximum scale)``. Bounds written
+with a decimal point or an exponent (``0.5``, ``1e-4``) give floats, all other
+bounds give integers. A list of ranges, as for ``critic layers`` above, gives
+one value per range. The scale sets how values are sampled within the range:
+
+* ``linear``: uniformly. Integer layer widths and latent dimensions move in steps of 16.
+* ``log``: log-uniformly, so that every factor of 2 (or 10) in the range is
+  equally likely. Suited to values that act multiplicatively, such as learning
+  rates and batch sizes.
+* ``log1m``: ``1 - x`` log-uniformly, for floats below 1 that lie close to 1,
+  such as Adam's betas, whose averaging horizon is ``1 / (1 - beta)``.
+  Sampled uniformly, ``beta2`` in ``(0.9 0.9999)`` would exceed 0.99 in only
+  10% of trials. Optuna records the sampled ``1 - x`` as ``1 - <option>``.
+* ``pow2``: a power of 2 within the range, every power equally likely, for
+  integers only. For example, ``batch size = (256 2048 pow2)`` gives 256, 512,
+  1024 or 2048. Optuna records the exponent as ``log2 <option>``.
+
+The scale may be left out, ``(minimum maximum)``. Learning rates (every option
+of an ``HO ... Learning Rate`` section), ``batch size``, ``critic iterations``,
+``labeler and antilabeler training intervals`` and ``lambda`` then use
+``log``, ``beta1`` and ``beta2`` use ``log1m``, and every other option uses
+``linear``. The configurations in ``configs/`` name the scale of every range.
+
+With a log scale, an integer range that starts at 1 puts about 30% of the trials
+on 1. If both bounds are equal, the bound is used without a suggestion.
+
+An ``HO`` option without a range, or an option that is left out, keeps the
+value from the rest of the config file. Each trial is
 written to a numbered subdirectory of the configured output directory.
 By default, optimization uses a local SQLite database at
 ``<output directory>/optuna_study.db``.

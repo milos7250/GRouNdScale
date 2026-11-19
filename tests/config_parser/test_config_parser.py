@@ -191,12 +191,82 @@ class TestHyperopt:
         assert resolved_cfg_parser.getint("Training", "batch size") == 17
         assert resolved_cfg_parser.getint("Training", "critic iterations") == 2
         assert resolved_cfg_parser.getint("Training", "maximum steps") == 110
-        assert resolved_cfg_parser.getfloat("Optimizer", "beta1") == pytest.approx(0.6)
-        assert resolved_cfg_parser.getfloat("Optimizer", "beta2") == pytest.approx(1.0)
+        # The betas are log1m-scaled: the trial suggests 1 - beta from (1 - maximum, 1 - minimum)
+        assert resolved_cfg_parser.getfloat("Optimizer", "beta1") == pytest.approx(1 - (0.01 + 0.1))
+        assert resolved_cfg_parser.getfloat("Optimizer", "beta2") == pytest.approx(1 - (0.0001 + 0.1))
         assert resolved_cfg_parser.getfloat("Learning Rate", "generator initial") == pytest.approx(1e-5 + 0.1)
         assert resolved_cfg_parser.getfloat("Learning Rate", "generator final") == pytest.approx(1e-6)
         assert resolved_cfg_parser.getfloat("Learning Rate", "critic initial") == pytest.approx(1e-5 + 0.1)
         assert resolved_cfg_parser.getfloat("Learning Rate", "critic final") == pytest.approx(1e-6)
+
+    @pytest.mark.parametrize(
+        ("section", "key", "expected"),
+        [
+            ("HO Training", "batch size", "log"),
+            ("HO Training", "critic iterations", "log"),
+            ("HO Training", "labeler and antilabeler training intervals", "log"),
+            ("HO Model", "lambda", "log"),
+            ("HO Optimizer", "beta1", "log1m"),
+            ("HO CC Optimizer", "beta2", "log1m"),
+            ("HO Learning Rate", "generator initial", "log"),
+            ("HO CC Learning Rate", "critic final", "log"),
+            ("HO Model", "critic layers", "linear"),
+            ("HO Model", "latent dim", "linear"),
+            ("HO Model", "depth per gene", "linear"),
+        ],
+    )
+    def test_default_scale(self, section: str, key: str, expected: str) -> None:
+        from hyperparameter_optimization import default_scale
+
+        assert default_scale(section, key) == expected
+
+    @pytest.mark.parametrize(
+        ("value", "type_", "default", "expected", "call"),
+        [
+            # (value, type, scale used without one in the value, suggested value, (name, low, high, log))
+            ("(16 2048)", int, "log", 16, ("x", 16, 2048, True)),
+            ("(2048 16 log)", int, "linear", 16, ("x", 16, 2048, True)),
+            ("(16 2048 linear)", int, "log", 16, ("x", 16, 2048, False)),
+            ("(100 2048 pow2)", int, "log", 128, ("log2 x", 7, 11, False)),
+            ("(256 2048 pow2)", int, "linear", 256, ("log2 x", 8, 11, False)),
+            ("(0.9 0.9999 log1m)", float, "linear", 0.9999, ("1 - x", 0.0001, 0.1, True)),
+            ("(1e-2 1e-5)", float, "log", 1e-5, ("x", 1e-5, 1e-2, True)),
+            ("(5 5 pow2)", int, "log", 5, None),  # equal bounds give the bound without a suggestion
+        ],
+    )
+    def test_scales(self, value: str, type_: type, default: str, expected: float, call: tuple | None) -> None:
+        from hyperparameter_optimization import suggest_from_tuple
+
+        calls = []
+
+        def suggest(name: str, low: float, high: float, log: bool = False, step: float | None = None) -> float:
+            calls.append((name, low, high, log))
+            return low
+
+        assert suggest_from_tuple(value, type_, suggest, "x", default) == pytest.approx(expected)
+        if call is None:
+            assert not calls
+        else:
+            assert len(calls) == 1
+            name, low, high, log = calls[0]
+            assert (name, log) == (call[0], call[3])
+            assert (low, high) == pytest.approx(call[1:3])
+
+    @pytest.mark.parametrize(
+        ("value", "type_"),
+        [
+            ("(16 2048 cubic)", int),  # unknown scale
+            ("(300 500 pow2)", int),  # no power of 2 in the range
+            ("(0.1 0.9 pow2)", float),  # pow2 needs integers
+            ("(0.5 1.5 log1m)", float),  # log1m needs floats below 1
+            ("(1 2 3 4)", int),  # too many elements
+        ],
+    )
+    def test_invalid_scales(self, value: str, type_: type) -> None:
+        from hyperparameter_optimization import suggest_from_tuple
+
+        with pytest.raises(ValueError):
+            suggest_from_tuple(value, type_, lambda name, low, high, **kwargs: low, "x")
 
     @pytest.mark.parametrize(
         "config_name",

@@ -25,25 +25,77 @@ _T = TypeVar("_T", int, float, str)
 
 logger = setup_logger("optuna")
 
+SCALES = ("linear", "log", "log1m", "pow2")
+"""Scales a range can name as its third element, e.g. "(16 2048 log)". See `suggest_from_tuple`."""
+
+LOG_SCALED_KEYS = frozenset({"batch size", "critic iterations", "labeler and antilabeler training intervals", "lambda"})
+"""Options sampled log-uniformly when their range names no scale, because they act multiplicatively."""
+
+LOG1M_SCALED_KEYS = frozenset({"beta1", "beta2"})
+"""Options whose 1 - x is sampled log-uniformly when their range names no scale: Adam's betas, whose averaging horizon
+is 1 / (1 - beta)."""
+
+
+def default_scale(section: str, key: str) -> str:
+    """
+    Scale of a range that does not name one.
+
+    Parameters
+    ----------
+    section
+        The "HO ..." section of the range, e.g. "HO Learning Rate".
+    key
+        The option of the range, e.g. "generator initial".
+
+    Returns
+    -------
+    str
+        "log" for learning rates (every option of an "HO ... Learning Rate" section) and for `LOG_SCALED_KEYS`, "log1m"
+        for `LOG1M_SCALED_KEYS`, and "linear" for everything else, such as layer widths and latent dimensions.
+    """
+    key = key.lower()
+    if section.lower().endswith("learning rate") or key in LOG_SCALED_KEYS:
+        return "log"
+    if key in LOG1M_SCALED_KEYS:
+        return "log1m"
+    return "linear"
+
 
 def suggest_from_tuple(
-    str_tuple: str, type_: type[_T], suggest_fun: Callable[..., _T], var_name: str, **kwargs: Any
+    str_tuple: str,
+    type_: type[_T],
+    suggest_fun: Callable[..., _T],
+    var_name: str,
+    scale: str = "linear",
+    **kwargs: Any,
 ) -> _T:
     """
     Used with optuna trials. Suggest a value from a tuple string representation using the provided suggest function
     (e.g., trial.suggest_int or trial.suggest_float). The _T needs to match the type of the suggest function.
     If both bounds are equal, the bound value is returned and the suggest function is not called.
 
+    The tuple is "(minimum maximum)" or "(minimum maximum scale)"; a scale given in the tuple overrides `scale`:
+
+    - "linear": uniform, with the step passed in the keyword arguments;
+    - "log": log-uniform, e.g. batch sizes, "(16 2048 log)" (step 1 for integers and none for floats, as Optuna
+      requires on a log scale);
+    - "log1m": 1 - x log-uniform, for floats below 1 that lie close to 1, such as Adam's betas, "(0.9 0.9999 log1m)";
+      the trial records the sampled 1 - x as "1 - <var_name>";
+    - "pow2": a power of 2 within the bounds, all of them equally likely, for integers only, e.g. "(256 2048 pow2)"
+      gives 256, 512, 1024 or 2048; the trial records the exponent as "log2 <var_name>".
+
     Parameters
     ----------
     str_tuple
-        String representation of a tuple, e.g. "(0.1 1.0)".
+        String representation of a tuple, e.g. "(0.1 1.0)" or "(16 2048 log)".
     type_
         The type of the values inside the tuple.
     suggest_fun
         Function to suggest a value from the given range. The type of the suggested value needs to match _T.
     var_name
         Name of the variable to suggest. Used in the suggest function.
+    scale
+        Scale used when the tuple names none, one of `SCALES` (see `default_scale`).
     **kwargs
         Additional keyword arguments to pass to the suggest function.
 
@@ -52,19 +104,44 @@ def suggest_from_tuple(
     _T
         Suggested value of the specified type, e.g., 0.5.
     """
-    bounds = str_tuple.strip("()").split()
-    if len(bounds) != 2:
+    elements = str_tuple.strip("()").split()
+    if len(elements) not in (2, 3):
         raise ValueError(f"Invalid tuple string: {str_tuple}")
-    bounds = (type_(bounds[0]), type_(bounds[1]))
+    if len(elements) == 3:
+        scale = elements[2]
+    if scale not in SCALES:
+        raise ValueError(f"Unknown scale {scale!r} in {str_tuple}, expected one of: {', '.join(SCALES)}")
+    bounds = (type_(elements[0]), type_(elements[1]))
     if bounds[0] == bounds[1]:
         return bounds[0]
     elif issubclass(type_, (float, int)) and float(bounds[0]) > float(bounds[1]):
         bounds = (bounds[1], bounds[0])
+    if scale == "log":
+        kwargs |= {"log": True, "step": 1 if issubclass(type_, int) else None}
+    elif scale == "log1m":
+        if not issubclass(type_, float) or not float(bounds[1]) < 1:
+            raise ValueError(f"log1m needs float bounds below 1: {str_tuple}")
+        kwargs |= {"log": True, "step": None}
+        return type_(1 - suggest_fun(f"1 - {var_name}", 1 - bounds[1], 1 - bounds[0], **kwargs))
+    elif scale == "pow2":
+        if not issubclass(type_, int) or bounds[0] < 1:
+            raise ValueError(f"pow2 needs positive integer bounds: {str_tuple}")
+        # Exponents from ceil(log2(minimum)) to floor(log2(maximum))
+        low, high = (bounds[0] - 1).bit_length(), bounds[1].bit_length() - 1
+        if low > high:
+            raise ValueError(f"No power of 2 in {str_tuple}")
+        kwargs |= {"log": False, "step": 1}
+        return type_(2 ** suggest_fun(f"log2 {var_name}", low, high, **kwargs))
     return suggest_fun(var_name, bounds[0], bounds[1], **kwargs)
 
 
 def suggest_list_from_tuples(
-    str_list: str, type_: type[_T], suggest_fun: Callable[..., _T], var_name: str, **kwargs: Any
+    str_list: str,
+    type_: type[_T],
+    suggest_fun: Callable[..., _T],
+    var_name: str,
+    scale: str = "linear",
+    **kwargs: Any,
 ) -> list[_T]:
     """
     Used with optuna trials. Suggests list of values from a string representation of tuples using the provided suggest
@@ -74,13 +151,16 @@ def suggest_list_from_tuples(
     Parameters
     ----------
     str_list
-        String representation of a list of tuples, e.g. "(0.1 1.0) (0.2 1.1)". Note: No enclosing brackets.
+        String representation of a list of tuples, e.g. "(0.1 1.0) (0.2 1.1)" or "(16 32 linear) (32 48 linear)".
+        Note: No enclosing brackets. Each tuple may name its own scale (see `suggest_from_tuple`).
     type_
         The type of the values inside the tuple.
     suggest_fun
         Function to suggest a value from the given range. The type of the suggested value needs to match _T.
     var_name
         Name of the variable to suggest. Used in the suggest function.
+    scale
+        Scale used for the tuples that name none, one of `SCALES`.
     **kwargs
         Additional keyword arguments to pass to the suggest function.
 
@@ -90,7 +170,9 @@ def suggest_list_from_tuples(
         Suggested list of values of the specified type, e.g., [0.5, 1.0].
     """
     tuples = re.findall(r"\((.+? .+?)\)", str_list)
-    return [suggest_from_tuple(tup, type_, suggest_fun, f"{var_name}_{i}", **kwargs) for i, tup in enumerate(tuples)]
+    return [
+        suggest_from_tuple(tup, type_, suggest_fun, f"{var_name}_{i}", scale, **kwargs) for i, tup in enumerate(tuples)
+    ]
 
 
 def max_trial_callback(max_trials: int) -> Callable[[Study, FrozenTrial], None]:
@@ -149,9 +231,28 @@ def manual_off_switch_callback(control_file_path: Path) -> Callable[[Study, Froz
     return manual_off_switch_callback
 
 
-def resolve_hyperparameters(cfg_parser: MyConfigParser, trial: Trial):
-    def is_log(*, key: str, value: None = None) -> bool:
-        return "learning rate" in key.lower()
+def resolve_hyperparameters(cfg_parser: MyConfigParser, trial: Trial) -> Path:
+    """
+    Resolve the ranges of the "HO <section>" sections into values of <section> for one trial, and save the resolved
+    config as <output directory>/<trial number>/config.cfg.
+
+    A range is "(minimum maximum)" or "(minimum maximum scale)"; a list of ranges, such as "(128 384 linear)
+    (384 768 linear)", gives one value per range (e.g. one width per layer). Bounds written with ".", "e" or "E" give
+    floats, all others integers. The scale is one of `SCALES` (see `suggest_from_tuple`); a range without one uses
+    `default_scale`. Options without a range keep the value of <section>.
+
+    Parameters
+    ----------
+    cfg_parser
+        The config with the "HO" sections.
+    trial
+        The Optuna trial that suggests the values.
+
+    Returns
+    -------
+    Path
+        Path of the resolved config of the trial.
+    """
 
     def get_step(*, key: str, value: None = None, type_: type) -> int | None:
         if any(sub in key.lower() for sub in ["layer", "dim"]):
@@ -161,7 +262,8 @@ def resolve_hyperparameters(cfg_parser: MyConfigParser, trial: Trial):
     def float_or_int(
         *, key: None = None, value: str, trial: "Trial"
     ) -> "tuple[type[float], Callable[..., float]] | tuple[type[int], Callable[..., int]]":
-        return (float, trial.suggest_float) if any(c in value for c in ".eE") else (int, trial.suggest_int)
+        bounds = [number for tup in re.findall(r"\(([^()]*)\)", value) for number in tup.split()[:2]]  # not scales
+        return (float, trial.suggest_float) if any(c in b for b in bounds for c in ".eE") else (int, trial.suggest_int)
 
     resolved_parser = deepcopy(cfg_parser)
     for section in cfg_parser.sections():
@@ -176,7 +278,7 @@ def resolve_hyperparameters(cfg_parser: MyConfigParser, trial: Trial):
                             type_,
                             suggest_func,
                             key,
-                            log=is_log(key=key),
+                            default_scale(section, key),
                             step=get_step(key=key, type_=type_),
                         )
                         resolved_parser.set(section[3:], key, str(resolved_value))
@@ -188,7 +290,7 @@ def resolve_hyperparameters(cfg_parser: MyConfigParser, trial: Trial):
                             type_,
                             suggest_func,
                             key,
-                            log=is_log(key=key),
+                            default_scale(section, key),
                             step=get_step(key=key, type_=type_),
                         )
                         resolved_parser.set(section[3:], key, " ".join([str(v) for v in resolved_value]))
