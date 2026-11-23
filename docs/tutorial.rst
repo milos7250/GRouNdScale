@@ -538,19 +538,19 @@ example, ``[HO Training]`` resolves values into ``[Training]`` and
 .. code-block:: ini
 
     [HO Training]
-    batch size = (16 2048 log)
+    batch size = (128 2048 log step=128)
     critic iterations = (1 15 log)
 
     [HO Model]
     critic layers = (768 1280 linear) (384 768 linear) (128 384 linear)
 
     [HO Optimizer]
-    beta1 = (0.5 0.99 log1m)
-    beta2 = (0.9 0.9999 log1m)
+    beta1 = (0.0 0.9 linear)
+    beta2 = (0.9 0.999 log1m)
 
     [HO Learning Rate]
-    generator initial = (1e-4 1e-1 log)
-    critic initial = (1e-4 1e-1 log)
+    generator initial = (3e-5 3e-3 log)
+    critic initial = (3e-5 3e-3 log)
 
 Each value is an Optuna range, ``(minimum maximum scale)``. Bounds written
 with a decimal point or an exponent (``0.5``, ``1e-4``) give floats, all other
@@ -563,17 +563,26 @@ one value per range. The scale sets how values are sampled within the range:
   rates and batch sizes.
 * ``log1m``: ``1 - x`` log-uniformly, for floats below 1 that lie close to 1,
   such as Adam's betas, whose averaging horizon is ``1 / (1 - beta)``.
-  Sampled uniformly, ``beta2`` in ``(0.9 0.9999)`` would exceed 0.99 in only
-  10% of trials. Optuna records the sampled ``1 - x`` as ``1 - <option>``.
+  Sampled uniformly, ``beta2`` in ``(0.9 0.999)`` would exceed 0.99 in only
+  9% of trials. Optuna records the sampled ``1 - x`` as ``1 - <option>``.
 * ``pow2``: a power of 2 within the range, every power equally likely, for
   integers only. For example, ``batch size = (256 2048 pow2)`` gives 256, 512,
   1024 or 2048. Optuna records the exponent as ``log2 <option>``.
 
-The scale may be left out, ``(minimum maximum)``. Learning rates (every option
-of an ``HO ... Learning Rate`` section), ``batch size``, ``critic iterations``,
-``labeler and antilabeler training intervals`` and ``lambda`` then use
-``log``, ``beta1`` and ``beta2`` use ``log1m``, and every other option uses
-``linear``. The configurations in ``configs/`` name the scale of every range.
+An integer range with a ``linear`` or ``log`` scale may end in a step,
+``(minimum maximum scale step=n)``, to keep only the multiples of ``n`` within
+the range. For example, ``batch size = (256 2048 log step=128)`` gives 256,
+384, 512, ..., 2048, with every factor of 2 about equally likely. Optuna
+records the multiplier as ``<option> / <n>``. Batch sizes that are odd, or
+divisible by only a small power of 2, make the compiled causal generator up to
+about 12% slower per cell; multiples of 128 avoid this.
+
+The scale may be left out, ``(minimum maximum)``. ``batch size`` then uses
+``log step=128``, learning rates (every option of an ``HO ... Learning Rate``
+section), ``critic iterations``, ``labeler and antilabeler training intervals``
+and ``lambda`` use ``log``, ``beta1`` and ``beta2`` use ``log1m``, and every
+other option uses ``linear``. The configurations in ``configs/`` name the scale
+of every range.
 
 With a log scale, an integer range that starts at 1 puts about 30% of the trials
 on 1. If both bounds are equal, the bound is used without a suggestion.

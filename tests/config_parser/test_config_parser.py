@@ -202,7 +202,8 @@ class TestHyperopt:
     @pytest.mark.parametrize(
         ("section", "key", "expected"),
         [
-            ("HO Training", "batch size", "log"),
+            ("HO Training", "batch size", "log step=128"),
+            ("HO CC Training", "batch size", "log step=128"),
             ("HO Training", "critic iterations", "log"),
             ("HO Training", "labeler and antilabeler training intervals", "log"),
             ("HO Model", "lambda", "log"),
@@ -230,6 +231,11 @@ class TestHyperopt:
             ("(100 2048 pow2)", int, "log", 128, ("log2 x", 7, 11, False)),
             ("(256 2048 pow2)", int, "linear", 256, ("log2 x", 8, 11, False)),
             ("(0.9 0.9999 log1m)", float, "linear", 0.9999, ("1 - x", 0.0001, 0.1, True)),
+            ("(256 2048 log step=128)", int, "linear", 256, ("x / 128", 2, 16, True)),
+            ("(100 2000)", int, "log step=128", 128, ("x / 128", 1, 15, True)),  # default, multiples within bounds
+            ("(100 2000 log)", int, "log step=128", 100, ("x", 100, 2000, True)),  # a named scale drops the step
+            ("(10 100 log step=16)", int, "linear", 16, ("x / 16", 1, 6, True)),
+            ("(0 1024 linear step=64)", int, "log", 0, ("x / 64", 0, 16, False)),
             ("(1e-2 1e-5)", float, "log", 1e-5, ("x", 1e-5, 1e-2, True)),
             ("(5 5 pow2)", int, "log", 5, None),  # equal bounds give the bound without a suggestion
         ],
@@ -259,7 +265,15 @@ class TestHyperopt:
             ("(300 500 pow2)", int),  # no power of 2 in the range
             ("(0.1 0.9 pow2)", float),  # pow2 needs integers
             ("(0.5 1.5 log1m)", float),  # log1m needs floats below 1
-            ("(1 2 3 4)", int),  # too many elements
+            ("(16 100 log step=128)", int),  # no multiple of 128 in the range
+            ("(0 100 log step=128)", int),  # no positive multiple of 128 in the range
+            ("(0.5 10.5 log step=2)", float),  # steps need integers
+            ("(16 2048 pow2 step=16)", int),  # steps need a linear or log scale
+            ("(16 2048 log step=0)", int),  # the step must be positive
+            ("(16 2048 log 128)", int),  # the step is written step=<n>
+            ("(16 2048 step=128)", int),  # the step follows a scale
+            ("(16 2048 log128)", int),  # not a scale
+            ("(1 2 log step=1 x)", int),  # too many elements
         ],
     )
     def test_invalid_scales(self, value: str, type_: type) -> None:
