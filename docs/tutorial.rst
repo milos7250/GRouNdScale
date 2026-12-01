@@ -52,11 +52,11 @@ Runtime Environment Variables
 
     It is recommended to set the following environment variables before running the CLI commands.
 
-Set the following environment variables to control the number of threads used by OpenMP and TorchInductor. A recommended value is the number of physical CPU cores available on the node. For example, if your node has 8 physical cores, set both variables to 8:
+Set the following environment variables to control the number of threads used by OpenMP and TorchInductor. Set ``TORCHINDUCTOR_COMPILE_THREADS`` to the number of CPU cores available to the job, and ``OMP_NUM_THREADS`` to two fewer (at least 1): training loads its data in two worker processes, which need their own cores. For example, with 8 cores:
 
 .. code-block:: bash
 
-    export OMP_NUM_THREADS=8
+    export OMP_NUM_THREADS=6
     export TORCHINDUCTOR_COMPILE_THREADS=8
 
 TorchInductor, autograd, and Triton caches can be enabled with:
@@ -118,7 +118,7 @@ environment is resolved when the configuration is read. For example:
 .. code-block:: ini
 
     output directory = ${GROUNDSCALE_OUTPUT_DIR}
-    storage = postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${PGHOST}:${PGPORT}/${POSTGRES_DB}
+    storage = postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${PGHOST}:${PGPORT}/${POSTGRES_DB}
 
 When ``POSTGRES_USER``, ``POSTGRES_PASSWORD``, ``PGHOST``, ``PGPORT``, and
 ``POSTGRES_DB`` are exported, the PostgreSQL URL is interpolated to the
@@ -538,15 +538,62 @@ example, ``[HO Training]`` resolves values into ``[Training]`` and
 .. code-block:: ini
 
     [HO Training]
-    batch size = (16 128)
-    critic iterations = (1 10)
+    batch size = (128 2048 log step=128)
+    critic iterations = (1 15 log)
+
+    [HO Model]
+    critic layers = (768 1280 linear) (384 768 linear) (128 384 linear)
+
+    [HO Optimizer]
+    beta1 = (0.0 0.9 linear)
+    beta2 = (0.9 0.999 log1m)
 
     [HO Learning Rate]
-    generator initial = (1e-5 1e-3)
-    critic initial = (1e-5 1e-3)
+    generator initial = (3e-5 3e-3 log)
+    critic initial = (3e-5 3e-3 log)
 
-Tuple values define Optuna ranges. A blank ``HO`` will skip that parameter
-and use the default value from the config file. Each trial is
+Each value is an Optuna range, ``(minimum maximum scale)``. Bounds written
+with a decimal point or an exponent (``0.5``, ``1e-4``) give floats, all other
+bounds give integers. A list of ranges, as for ``critic layers`` above, gives
+one value per range. The scale sets how values are sampled within the range:
+
+* ``linear``: uniformly.
+* ``log``: log-uniformly, so that every factor of 2 (or 10) in the range is
+  equally likely. Suited to values that act multiplicatively, such as learning
+  rates and batch sizes.
+* ``log1m``: ``1 - x`` log-uniformly, for floats below 1 that lie close to 1,
+  such as Adam's betas, whose averaging horizon is ``1 / (1 - beta)``.
+  Sampled uniformly, ``beta2`` in ``(0.9 0.999)`` would exceed 0.99 in only
+  9% of trials. Optuna records the sampled ``1 - x`` as ``1 - <option>``.
+* ``pow2``: a power of 2 within the range, every power equally likely, for
+  integers only. For example, ``batch size = (256 2048 pow2)`` gives 256, 512,
+  1024 or 2048. Optuna records the exponent as ``log2 <option>``.
+
+An integer range with a ``linear`` or ``log`` scale may end in a step,
+``(minimum maximum scale step=n)``, to keep only the multiples of ``n`` within
+the range. For example, ``batch size = (256 2048 log step=128)`` gives 256,
+384, 512, ..., 2048, with every factor of 2 about equally likely, and Optuna
+records the multiplier as ``<option> / <n>``; ``(64 1024 linear step=64)``
+gives 64, 128, ..., 1024. ``step=1`` keeps every integer. Batch sizes that are
+odd, or divisible by only a small power of 2, make the compiled causal
+generator up to about 12% slower per cell; multiples of 128 avoid this.
+
+The scale and the step may be left out. Without a scale, ``batch size``,
+learning rates (every option of an ``HO ... Learning Rate`` section),
+``critic iterations``, ``labeler and antilabeler training intervals`` and
+``lambda`` use ``log``, ``beta1`` and ``beta2`` use ``log1m``, and every other
+option uses ``linear``. Without a step, ``batch size`` uses 128, layer widths
+and latent dimensions (options whose name contains ``layer`` or ``dim``) use
+16, and other integers use 1, so ``batch size = (256 2048 log)`` also gives
+multiples of 128. ``pow2``, ``log1m`` and float ranges take no step. The
+configurations in ``configs/`` name the scale of every range and the step of
+the batch size.
+
+With a log scale, an integer range that starts at 1 puts about 30% of the trials
+on 1. If both bounds are equal, the bound is used without a suggestion.
+
+An ``HO`` option without a range, or an option that is left out, keeps the
+value from the rest of the config file. Each trial is
 written to a numbered subdirectory of the configured output directory.
 By default, optimization uses a local SQLite database at
 ``<output directory>/optuna_study.db``.
@@ -556,12 +603,14 @@ By default, optimization uses a local SQLite database at
     
     PostgreSQL is recommended when running
     multiple workers, since it provides a shared database for coordinating trials;
-    set its connection URL with the ``storage`` option. A config can construct the
+    set its connection URL with the ``storage`` option. The URL must name the
+    psycopg2 driver, ``postgresql+psycopg2://user:password@host:port/database``;
+    a plain ``postgresql://`` URL does not work. A config can construct the
     URL from environment variables, for example:
 
     .. code-block:: ini
 
-        storage = postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${PGHOST}:${PGPORT}/${POSTGRES_DB}
+        storage = postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${PGHOST}:${PGPORT}/${POSTGRES_DB}
 
     If those environment variables are set before launching GRouNdScale, ConfigParser
     interpolates them into the correct PostgreSQL URL.

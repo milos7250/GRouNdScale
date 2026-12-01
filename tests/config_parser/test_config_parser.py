@@ -188,15 +188,124 @@ class TestHyperopt:
         assert resolved_cfg_parser.get("Model", "critic layers") == "49 33 17"
         assert resolved_cfg_parser.getint("Model", "latent dim") == 65
         assert resolved_cfg_parser.getint("Model", "lambda") == 2
-        assert resolved_cfg_parser.getint("Training", "batch size") == 17
+        assert resolved_cfg_parser.getint("Training", "batch size") == 32  # log step=16: multiplier 1 + 1
         assert resolved_cfg_parser.getint("Training", "critic iterations") == 2
         assert resolved_cfg_parser.getint("Training", "maximum steps") == 110
-        assert resolved_cfg_parser.getfloat("Optimizer", "beta1") == pytest.approx(0.6)
-        assert resolved_cfg_parser.getfloat("Optimizer", "beta2") == pytest.approx(1.0)
+        # The betas are log1m-scaled: the trial suggests 1 - beta from (1 - maximum, 1 - minimum)
+        assert resolved_cfg_parser.getfloat("Optimizer", "beta1") == pytest.approx(1 - (0.01 + 0.1))
+        assert resolved_cfg_parser.getfloat("Optimizer", "beta2") == pytest.approx(1 - (0.0001 + 0.1))
         assert resolved_cfg_parser.getfloat("Learning Rate", "generator initial") == pytest.approx(1e-5 + 0.1)
         assert resolved_cfg_parser.getfloat("Learning Rate", "generator final") == pytest.approx(1e-6)
         assert resolved_cfg_parser.getfloat("Learning Rate", "critic initial") == pytest.approx(1e-5 + 0.1)
         assert resolved_cfg_parser.getfloat("Learning Rate", "critic final") == pytest.approx(1e-6)
+
+    @pytest.mark.parametrize(
+        ("section", "key", "expected"),
+        [
+            ("HO Training", "batch size", "log"),
+            ("HO CC Training", "batch size", "log"),
+            ("HO Training", "critic iterations", "log"),
+            ("HO Training", "labeler and antilabeler training intervals", "log"),
+            ("HO Model", "lambda", "log"),
+            ("HO Optimizer", "beta1", "log1m"),
+            ("HO CC Optimizer", "beta2", "log1m"),
+            ("HO Learning Rate", "generator initial", "log"),
+            ("HO CC Learning Rate", "critic final", "log"),
+            ("HO Model", "critic layers", "linear"),
+            ("HO Model", "latent dim", "linear"),
+            ("HO Model", "depth per gene", "linear"),
+        ],
+    )
+    def test_default_scale(self, section: str, key: str, expected: str) -> None:
+        from hyperparameter_optimization import default_scale
+
+        assert default_scale(section, key) == expected
+
+    @pytest.mark.parametrize(
+        ("key", "type_", "expected"),
+        [
+            ("batch size", int, 128),
+            ("generator layers", int, 16),
+            ("critic layers", int, 16),
+            ("latent dim", int, 16),
+            ("critic iterations", int, 1),
+            ("depth per gene", int, 1),
+            ("lambda", int, 1),
+            ("lambda", float, None),
+            ("generator initial", float, None),
+        ],
+    )
+    def test_default_step(self, key: str, type_: type, expected: int | None) -> None:
+        from hyperparameter_optimization import default_step
+
+        assert default_step(key, type_) == expected
+
+    @pytest.mark.parametrize(
+        ("value", "type_", "scale", "step", "expected", "call"),
+        [
+            # (value, type, scale and step used without one in the value, suggested value,
+            #  (name, low, high, log, step))
+            ("(16 2048)", int, "log", 1, 16, ("x", 16, 2048, True, 1)),
+            ("(2048 16 log)", int, "linear", None, 16, ("x", 16, 2048, True, 1)),
+            ("(16 2048 linear)", int, "log", 1, 16, ("x", 16, 2048, False, 1)),
+            ("(100 2048 pow2)", int, "log", 128, 128, ("log2 x", 7, 11, False, 1)),  # pow2 ignores the step
+            ("(256 2048 pow2)", int, "linear", 1, 256, ("log2 x", 8, 11, False, 1)),
+            ("(0.9 0.9999 log1m)", float, "linear", None, 0.9999, ("1 - x", 0.0001, 0.1, True, None)),
+            ("(256 2048 log step=128)", int, "linear", 1, 256, ("x / 128", 2, 16, True, 1)),
+            ("(100 2000)", int, "log", 128, 128, ("x / 128", 1, 15, True, 1)),  # multiples within the bounds
+            ("(100 2000 log)", int, "linear", 128, 128, ("x / 128", 1, 15, True, 1)),  # a named scale keeps the step
+            ("(100 2000 log step=1)", int, "log", 128, 100, ("x", 100, 2000, True, 1)),  # step 1: every integer
+            ("(10 100 log step=16)", int, "linear", 1, 16, ("x / 16", 1, 6, True, 1)),
+            ("(0 1024 linear step=64)", int, "log", 1, 0, ("x", 0, 1024, False, 64)),  # linear: Optuna's own step
+            ("(100 300 linear)", int, "log", 16, 112, ("x", 112, 288, False, 16)),  # from the lowest multiple
+            ("(1e-2 1e-5)", float, "log", None, 1e-5, ("x", 1e-5, 1e-2, True, None)),
+            ("(0.1 0.5 linear)", float, "log", None, 0.1, ("x", 0.1, 0.5, False, None)),
+            ("(5 5 pow2)", int, "log", 1, 5, None),  # equal bounds give the bound without a suggestion
+        ],
+    )
+    def test_scales(
+        self, value: str, type_: type, scale: str, step: int | None, expected: float, call: tuple | None
+    ) -> None:
+        from hyperparameter_optimization import suggest_from_tuple
+
+        calls = []
+
+        def suggest(name: str, low: float, high: float, log: bool = False, step: float | None = None) -> float:
+            calls.append((name, low, high, log, step))
+            return low
+
+        assert suggest_from_tuple(value, type_, suggest, "x", scale, step) == pytest.approx(expected)
+        if call is None:
+            assert not calls
+        else:
+            assert len(calls) == 1
+            name, low, high, log, step_ = calls[0]
+            assert (name, log, step_) == (call[0], call[3], call[4])
+            assert (low, high) == pytest.approx(call[1:3])
+
+    @pytest.mark.parametrize(
+        ("value", "type_"),
+        [
+            ("(16 2048 cubic)", int),  # unknown scale
+            ("(300 500 pow2)", int),  # no power of 2 in the range
+            ("(0.1 0.9 pow2)", float),  # pow2 needs integers
+            ("(0.5 1.5 log1m)", float),  # log1m needs floats below 1
+            ("(16 100 log step=128)", int),  # no multiple of 128 in the range
+            ("(0 100 log step=128)", int),  # no positive multiple of 128 in the range
+            ("(0.5 10.5 log step=2)", float),  # steps need integers
+            ("(16 2048 pow2 step=16)", int),  # steps need a linear or log scale
+            ("(16 2048 log step=0)", int),  # the step must be positive
+            ("(16 2048 log 128)", int),  # the step is written step=<n>
+            ("(16 2048 step=128)", int),  # the step follows a scale
+            ("(16 2048 log128)", int),  # not a scale
+            ("(1 2 log step=1 x)", int),  # too many elements
+        ],
+    )
+    def test_invalid_scales(self, value: str, type_: type) -> None:
+        from hyperparameter_optimization import suggest_from_tuple
+
+        with pytest.raises(ValueError):
+            suggest_from_tuple(value, type_, lambda name, low, high, **kwargs: low, "x")
 
     @pytest.mark.parametrize(
         "config_name",
