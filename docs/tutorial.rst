@@ -118,7 +118,7 @@ environment is resolved when the configuration is read. For example:
 .. code-block:: ini
 
     output directory = ${GROUNDSCALE_OUTPUT_DIR}
-    storage = postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${PGHOST}:${PGPORT}/${POSTGRES_DB}
+    storage = postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${PGHOST}:${PGPORT}/${POSTGRES_DB}
 
 When ``POSTGRES_USER``, ``POSTGRES_PASSWORD``, ``PGHOST``, ``PGPORT``, and
 ``POSTGRES_DB`` are exported, the PostgreSQL URL is interpolated to the
@@ -603,12 +603,14 @@ By default, optimization uses a local SQLite database at
     
     PostgreSQL is recommended when running
     multiple workers, since it provides a shared database for coordinating trials;
-    set its connection URL with the ``storage`` option. A config can construct the
+    set its connection URL with the ``storage`` option. The URL must name the
+    psycopg2 driver, ``postgresql+psycopg2://user:password@host:port/database``;
+    a plain ``postgresql://`` URL does not work. A config can construct the
     URL from environment variables, for example:
 
     .. code-block:: ini
 
-        storage = postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${PGHOST}:${PGPORT}/${POSTGRES_DB}
+        storage = postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${PGHOST}:${PGPORT}/${POSTGRES_DB}
 
     If those environment variables are set before launching GRouNdScale, ConfigParser
     interpolates them into the correct PostgreSQL URL.
