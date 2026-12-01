@@ -32,22 +32,27 @@ STEP_PATTERN = re.compile(r"step=([1-9][0-9]*)")
 """Optional fourth element of an integer range with a linear or log scale, e.g. "(256 2048 log step=128)": only
 multiples of the step are sampled."""
 
-LOG_SCALED_KEYS = frozenset({"critic iterations", "labeler and antilabeler training intervals", "lambda"})
+LOG_SCALED_KEYS = frozenset({"batch size", "critic iterations", "labeler and antilabeler training intervals", "lambda"})
 """Options sampled log-uniformly when their range names no scale, because they act multiplicatively."""
-
-BATCH_SIZE_SCALE = "log step=128"
-"""Scale and step of a batch-size range that names no scale: log-spaced multiples of 128. Batch sizes that are odd, or
-divisible by only a small power of 2, make the compiled causal generator up to ~12% slower per cell
-(publication/batch-align)."""
 
 LOG1M_SCALED_KEYS = frozenset({"beta1", "beta2"})
 """Options whose 1 - x is sampled log-uniformly when their range names no scale: Adam's betas, whose averaging horizon
 is 1 / (1 - beta)."""
 
+BATCH_SIZE_STEP = 128
+"""Step of a batch-size range that names none: multiples of 128. Batch sizes that are odd, or divisible by only a small
+power of 2, make the compiled causal generator up to ~12% slower per cell (publication/batch-align)."""
+
+WIDTH_KEY_PARTS = ("layer", "dim")
+"""Parts of the names of options that are layer widths or latent dimensions, e.g. "critic layers" or "latent dim"."""
+
+WIDTH_STEP = 16
+"""Step of an integer range that names none for options whose name contains one of `WIDTH_KEY_PARTS`."""
+
 
 def default_scale(section: str, key: str) -> str:
     """
-    Scale of a range that does not name one, possibly followed by a step (see `suggest_from_tuple`).
+    Scale of a range that does not name one (see `suggest_from_tuple`).
 
     Parameters
     ----------
@@ -60,17 +65,42 @@ def default_scale(section: str, key: str) -> str:
     -------
     str
         "log" for learning rates (every option of an "HO ... Learning Rate" section) and for `LOG_SCALED_KEYS`,
-        `BATCH_SIZE_SCALE` for "batch size", "log1m" for `LOG1M_SCALED_KEYS`, and "linear" for everything else, such
-        as layer widths and latent dimensions.
+        "log1m" for `LOG1M_SCALED_KEYS`, and "linear" for everything else, such as layer widths and latent
+        dimensions.
     """
     key = key.lower()
     if section.lower().endswith("learning rate") or key in LOG_SCALED_KEYS:
         return "log"
-    if key == "batch size":
-        return BATCH_SIZE_SCALE
     if key in LOG1M_SCALED_KEYS:
         return "log1m"
     return "linear"
+
+
+def default_step(key: str, type_: type) -> int | None:
+    """
+    Step of a range that does not name one (see `suggest_from_tuple`).
+
+    Parameters
+    ----------
+    key
+        The option of the range, e.g. "batch size".
+    type_
+        The type of the bounds of the range.
+
+    Returns
+    -------
+    int | None
+        None for floats. For integers, `BATCH_SIZE_STEP` for "batch size", `WIDTH_STEP` for options whose name
+        contains one of `WIDTH_KEY_PARTS`, such as "critic layers" and "latent dim", and 1 for everything else.
+    """
+    if not issubclass(type_, int):
+        return None
+    key = key.lower()
+    if key == "batch size":
+        return BATCH_SIZE_STEP
+    if any(part in key for part in WIDTH_KEY_PARTS):
+        return WIDTH_STEP
+    return 1
 
 
 def suggest_from_tuple(
@@ -79,6 +109,7 @@ def suggest_from_tuple(
     suggest_fun: Callable[..., _T],
     var_name: str,
     scale: str = "linear",
+    step: int | None = None,
     **kwargs: Any,
 ) -> _T:
     """
@@ -86,21 +117,21 @@ def suggest_from_tuple(
     (e.g., trial.suggest_int or trial.suggest_float). The _T needs to match the type of the suggest function.
     If both bounds are equal, the bound value is returned and the suggest function is not called.
 
-    The tuple is "(minimum maximum)", "(minimum maximum scale)" or "(minimum maximum scale step=n)"; a scale given in
-    the tuple overrides `scale`, step included:
+    The tuple is "(minimum maximum)", "(minimum maximum scale)" or "(minimum maximum scale step=n)"; a scale or step
+    given in the tuple overrides `scale` or `step`:
 
-    - "linear": uniform, with the step passed in the keyword arguments;
-    - "log": log-uniform, e.g. batch sizes, "(16 2048 log)" (step 1 for integers and none for floats, as Optuna
-      requires on a log scale);
+    - "linear": uniform;
+    - "log": log-uniform, e.g. learning rates, "(1e-5 1e-3 log)";
     - "log1m": 1 - x log-uniform, for floats below 1 that lie close to 1, such as Adam's betas, "(0.9 0.9999 log1m)";
       the trial records the sampled 1 - x as "1 - <var_name>";
     - "pow2": a power of 2 within the bounds, all of them equally likely, for integers only, e.g. "(256 2048 pow2)"
       gives 256, 512, 1024 or 2048; the trial records the exponent as "log2 <var_name>".
 
-    "step=n", with n a positive integer, after a linear or log scale restricts an integer range to the multiples of n
-    within the bounds: "(256 2048 log step=128)" gives 256, 384, 512, ..., 2048 with each factor of 2 equally likely,
-    and "(64 1024 linear step=64)" gives 64, 128, ..., 1024, all equally likely. The trial records the multiplier as
-    "<var_name> / <n>".
+    A step n > 1 restricts an integer range with a linear or log scale to the multiples of n within the bounds:
+    "(64 1024 linear step=64)" gives 64, 128, ..., 1024, all equally likely, and "(256 2048 log step=128)" gives 256,
+    384, 512, ..., 2048, with each factor of 2 equally likely; on a log scale the trial records the multiplier as
+    "<var_name> / <n>". Step 1 keeps every integer. Float ranges and the scales "log1m" and "pow2" take no step: one in
+    the tuple raises an error, and `step` is ignored.
 
     Parameters
     ----------
@@ -113,7 +144,10 @@ def suggest_from_tuple(
     var_name
         Name of the variable to suggest. Used in the suggest function.
     scale
-        Scale used when the tuple names none, one of `SCALES`, possibly followed by "step=<n>" (see `default_scale`).
+        Scale used when the tuple names none, one of `SCALES` (see `default_scale`).
+    step
+        Step used when the tuple names none, a positive integer for integer ranges (see `default_step`). None is
+        step 1.
     **kwargs
         Additional keyword arguments to pass to the suggest function.
 
@@ -125,32 +159,41 @@ def suggest_from_tuple(
     elements = str_tuple.strip("()").split()
     if len(elements) not in (2, 3, 4):
         raise ValueError(f"Invalid tuple string: {str_tuple}")
-    scale, *step = elements[2:] or scale.split()
+    if len(elements) >= 3:
+        scale = elements[2]
     if scale not in SCALES:
         raise ValueError(f"Unknown scale {scale!r} in {str_tuple}, expected one of: {', '.join(SCALES)}")
-    multiple = None
-    if step:
-        match = STEP_PATTERN.fullmatch(step[0]) if len(step) == 1 else None
+    stepped = scale in ("linear", "log") and issubclass(type_, int)
+    if len(elements) == 4:
+        match = STEP_PATTERN.fullmatch(elements[3])
         if match is None:
             raise ValueError(f"Expected step=<n>, with n a positive integer, after the scale in {str_tuple}")
-        multiple = int(match[1])
+        if not stepped:
+            raise ValueError(f"step=<n> needs integer bounds and a linear or log scale: {str_tuple}")
+        step = int(match[1])
     bounds = (type_(elements[0]), type_(elements[1]))
     if bounds[0] == bounds[1]:
         return bounds[0]
     elif issubclass(type_, (float, int)) and float(bounds[0]) > float(bounds[1]):
         bounds = (bounds[1], bounds[0])
-    if multiple is not None:
-        if scale not in ("linear", "log") or not issubclass(type_, int):
-            raise ValueError(f"step=<n> needs integer bounds and a linear or log scale: {str_tuple}")
-        # Multipliers from ceil(minimum / n) to floor(maximum / n), at least 1 on a log scale
-        low, high = -(-bounds[0] // multiple), bounds[1] // multiple
+    if stepped and step is not None and step > 1:
+        # Multiples of the step: from ceil(minimum / step) to floor(maximum / step) times the step, on a log scale at
+        # least once
+        low, high = -(-bounds[0] // step), bounds[1] // step
         if scale == "log":
             low = max(low, 1)
         if low > high:
-            raise ValueError(f"No {'positive ' if scale == 'log' else ''}multiple of {multiple} in {str_tuple}")
-        kwargs |= {"log": scale == "log", "step": 1}
-        return type_(multiple * suggest_fun(f"{var_name} / {multiple}", low, high, **kwargs))
-    if scale == "log":
+            raise ValueError(f"No {'positive ' if scale == 'log' else ''}multiple of {step} in {str_tuple}")
+        if scale == "linear":
+            # Optuna's own step, from the lowest multiple, so that the trial records the value itself
+            kwargs |= {"log": False, "step": step}
+            return suggest_fun(var_name, low * step, high * step, **kwargs)
+        # Optuna takes no step on a log scale, so the trial samples the multiplier
+        kwargs |= {"log": True, "step": 1}
+        return type_(step * suggest_fun(f"{var_name} / {step}", low, high, **kwargs))
+    if scale == "linear":
+        kwargs |= {"log": False, "step": 1 if issubclass(type_, int) else None}
+    elif scale == "log":
         kwargs |= {"log": True, "step": 1 if issubclass(type_, int) else None}
     elif scale == "log1m":
         if not issubclass(type_, float) or not float(bounds[1]) < 1:
@@ -175,6 +218,7 @@ def suggest_list_from_tuples(
     suggest_fun: Callable[..., _T],
     var_name: str,
     scale: str = "linear",
+    step: int | None = None,
     **kwargs: Any,
 ) -> list[_T]:
     """
@@ -194,7 +238,9 @@ def suggest_list_from_tuples(
     var_name
         Name of the variable to suggest. Used in the suggest function.
     scale
-        Scale used for the tuples that name none, one of `SCALES`, possibly followed by "step=<n>".
+        Scale used for the tuples that name none, one of `SCALES`.
+    step
+        Step used for the tuples that name none (see `suggest_from_tuple`).
     **kwargs
         Additional keyword arguments to pass to the suggest function.
 
@@ -205,7 +251,8 @@ def suggest_list_from_tuples(
     """
     tuples = re.findall(r"\((.+? .+?)\)", str_list)
     return [
-        suggest_from_tuple(tup, type_, suggest_fun, f"{var_name}_{i}", scale, **kwargs) for i, tup in enumerate(tuples)
+        suggest_from_tuple(tup, type_, suggest_fun, f"{var_name}_{i}", scale, step, **kwargs)
+        for i, tup in enumerate(tuples)
     ]
 
 
@@ -273,8 +320,8 @@ def resolve_hyperparameters(cfg_parser: MyConfigParser, trial: Trial) -> Path:
     A range is "(minimum maximum)", "(minimum maximum scale)" or "(minimum maximum scale step=n)"; a list of ranges,
     such as "(128 384 linear) (384 768 linear)", gives one value per range (e.g. one width per layer). Bounds written
     with ".", "e" or "E" give floats, all others integers. The scale is one of `SCALES`, and "step=n" keeps only the
-    multiples of n (see `suggest_from_tuple`); a range without a scale uses `default_scale`. Options without a range
-    keep the value of <section>.
+    multiples of n (see `suggest_from_tuple`); a range without a scale uses `default_scale`, and one without a step
+    `default_step`. Options without a range keep the value of <section>.
 
     Parameters
     ----------
@@ -288,11 +335,6 @@ def resolve_hyperparameters(cfg_parser: MyConfigParser, trial: Trial) -> Path:
     Path
         Path of the resolved config of the trial.
     """
-
-    def get_step(*, key: str, value: None = None, type_: type) -> int | None:
-        if any(sub in key.lower() for sub in ["layer", "dim"]):
-            return 16
-        return 1 if type_ == int else None
 
     def float_or_int(
         *, key: None = None, value: str, trial: "Trial"
@@ -314,7 +356,7 @@ def resolve_hyperparameters(cfg_parser: MyConfigParser, trial: Trial) -> Path:
                             suggest_func,
                             key,
                             default_scale(section, key),
-                            step=get_step(key=key, type_=type_),
+                            default_step(key, type_),
                         )
                         resolved_parser.set(section[3:], key, str(resolved_value))
                     else:
@@ -326,7 +368,7 @@ def resolve_hyperparameters(cfg_parser: MyConfigParser, trial: Trial) -> Path:
                             suggest_func,
                             key,
                             default_scale(section, key),
-                            step=get_step(key=key, type_=type_),
+                            default_step(key, type_),
                         )
                         resolved_parser.set(section[3:], key, " ".join([str(v) for v in resolved_value]))
 

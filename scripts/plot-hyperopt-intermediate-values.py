@@ -37,7 +37,7 @@ def load_env(path: Path) -> None:
 def main() -> None:
     load_env(ENV_FILE)
     url = (
-        f"postgresql://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
+        f"postgresql+psycopg2://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
         f"@{os.environ['PGHOST']}:{os.environ['PGPORT']}/{os.environ['POSTGRES_DB']}"
     )
     # load_study only issues SELECTs when reading; no heartbeat is started.

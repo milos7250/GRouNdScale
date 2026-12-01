@@ -557,7 +557,7 @@ with a decimal point or an exponent (``0.5``, ``1e-4``) give floats, all other
 bounds give integers. A list of ranges, as for ``critic layers`` above, gives
 one value per range. The scale sets how values are sampled within the range:
 
-* ``linear``: uniformly. Integer layer widths and latent dimensions move in steps of 16.
+* ``linear``: uniformly.
 * ``log``: log-uniformly, so that every factor of 2 (or 10) in the range is
   equally likely. Suited to values that act multiplicatively, such as learning
   rates and batch sizes.
@@ -572,17 +572,22 @@ one value per range. The scale sets how values are sampled within the range:
 An integer range with a ``linear`` or ``log`` scale may end in a step,
 ``(minimum maximum scale step=n)``, to keep only the multiples of ``n`` within
 the range. For example, ``batch size = (256 2048 log step=128)`` gives 256,
-384, 512, ..., 2048, with every factor of 2 about equally likely. Optuna
-records the multiplier as ``<option> / <n>``. Batch sizes that are odd, or
-divisible by only a small power of 2, make the compiled causal generator up to
-about 12% slower per cell; multiples of 128 avoid this.
+384, 512, ..., 2048, with every factor of 2 about equally likely, and Optuna
+records the multiplier as ``<option> / <n>``; ``(64 1024 linear step=64)``
+gives 64, 128, ..., 1024. ``step=1`` keeps every integer. Batch sizes that are
+odd, or divisible by only a small power of 2, make the compiled causal
+generator up to about 12% slower per cell; multiples of 128 avoid this.
 
-The scale may be left out, ``(minimum maximum)``. ``batch size`` then uses
-``log step=128``, learning rates (every option of an ``HO ... Learning Rate``
-section), ``critic iterations``, ``labeler and antilabeler training intervals``
-and ``lambda`` use ``log``, ``beta1`` and ``beta2`` use ``log1m``, and every
-other option uses ``linear``. The configurations in ``configs/`` name the scale
-of every range.
+The scale and the step may be left out. Without a scale, ``batch size``,
+learning rates (every option of an ``HO ... Learning Rate`` section),
+``critic iterations``, ``labeler and antilabeler training intervals`` and
+``lambda`` use ``log``, ``beta1`` and ``beta2`` use ``log1m``, and every other
+option uses ``linear``. Without a step, ``batch size`` uses 128, layer widths
+and latent dimensions (options whose name contains ``layer`` or ``dim``) use
+16, and other integers use 1, so ``batch size = (256 2048 log)`` also gives
+multiples of 128. ``pow2``, ``log1m`` and float ranges take no step. The
+configurations in ``configs/`` name the scale of every range and the step of
+the batch size.
 
 With a log scale, an integer range that starts at 1 puts about 30% of the trials
 on 1. If both bounds are equal, the bound is used without a suggestion.
