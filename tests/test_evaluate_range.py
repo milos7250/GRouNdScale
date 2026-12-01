@@ -36,6 +36,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     generated: list[dict[str, Any]] = []
     evaluated_outputs: list[Path] = []
+    runs: list[int] = []
 
     def fake_generate_h5ad(cells_no: int, save_path: Path, *, reference_dataset: Path, checkpoint: Any) -> None:
         generated.append({"cells_no": cells_no, "save_path": save_path, "reference_dataset": reference_dataset})
@@ -48,14 +49,15 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     fake_factory.get_gan.return_value = fake_gan
     monkeypatch.setattr(factory, "get_factory", MagicMock(return_value=fake_factory))
 
-    def fake_evaluate(cfg: Any) -> dict[str, float]:
+    def fake_evaluate(cfg: Any, run: int = 0) -> dict[str, float]:
         out = Path(cfg.get("EXPERIMENT", "output directory"))
+        runs.append(run)
         evaluated_outputs.append(out)
         return {"m": float(len(evaluated_outputs))}
 
     monkeypatch.setattr(data_quality, "evaluate", fake_evaluate)
 
-    return {"generated": generated, "evaluated_outputs": evaluated_outputs}
+    return {"generated": generated, "evaluated_outputs": evaluated_outputs, "runs": runs}
 
 
 class TestEvaluateRangeLoop:
@@ -80,6 +82,20 @@ class TestEvaluateRangeLoop:
         assert summary["metrics"]["m"]["values"] == [1.0, 2.0, 3.0]
         assert summary["metrics"]["m"]["mean"] == pytest.approx(2.0)
         assert summary["metrics"]["m"]["std"] == pytest.approx(1.0)
+
+    def test_each_range_run_gets_its_index(self, pytest_env: Path, fakes: dict[str, Any]) -> None:
+        from main import main
+
+        main(CONFIG_PATH, evaluate_range=3)
+
+        assert fakes["runs"] == [1, 2, 3]
+
+    def test_plain_evaluate_uses_run_zero(self, pytest_env: Path, fakes: dict[str, Any]) -> None:
+        from main import main
+
+        main(CONFIG_PATH, evaluate=True)
+
+        assert fakes["runs"] == [0]
 
     def test_run_configs_have_overridden_paths(self, pytest_env: Path, fakes: dict[str, Any]) -> None:
         from custom_parser import get_configparser

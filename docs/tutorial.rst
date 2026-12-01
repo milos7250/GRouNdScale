@@ -679,7 +679,7 @@ You can evaluate the quality of GRouNdScale simulations using the following quan
 * Maximum Mean Discrepancy (MMD) for assessing distributional similarity between experimental and simulated cells.
 * Mean integration local inverse Simpson's index (miLISI) of experimental and simulated cells.
 
-The above metrics are computed between the test set and an equal number of cells sampled from the simulated data. In the UMAP plots, greater overlap between experimental and simulated cells indicates better match. For the first three quantitative metrics (Euclidean distance, Cosine distance, and MMD), lower values reflect greater similarity. For the RF AUROC, values closer to 0.5 indicate that the classifier struggles to distinguish between simulated and experimental cells, which implies more realistic simulated data. For miLISI, values closer to 2 suggest better mixing of experimental and simulated cells. As a control, we also compute the Euclidean distance, Cosine distance, MMD, and miLISI metrics between two halves of the reference test set to serve as a point of comparison.
+The above metrics are computed between the test set and an equal number of cells sampled from the simulated data. In the UMAP plots, greater overlap between experimental and simulated cells indicates better match. For the first three quantitative metrics (Euclidean distance, Cosine distance, and MMD), lower values reflect greater similarity. For the RF AUROC, values closer to 0.5 indicate that the classifier struggles to distinguish between simulated and experimental cells, which implies more realistic simulated data. For miLISI, values closer to 2 suggest better mixing of experimental and simulated cells. As a control, we also compute the Euclidean distance, Cosine distance, MMD, and miLISI metrics between two random halves of the reference test set to serve as a point of comparison. The halves are drawn from a random number generator seeded with ``[EXPERIMENT] random seed`` (or the program's random seed, which is logged, if none is set), so the same seed always gives the same split.
 
 
 You can specify which evaluation metrics to compute by setting the appropriate
@@ -774,14 +774,14 @@ For each run ``i`` from 1 to ``N``, the CLI:
 
 3. Saves the interpolated copy of the configuration to the run directory, using the same file name as the configuration file.
 4. Generates ``[Generation] number of cells to generate`` cells with the trained model (from ``[EXPERIMENT] checkpoint`` if set), writing them to the run's ``simulated.h5ad``.
-5. Runs the metrics selected in the ``[Evaluation]`` section on that file. The results are written to ``evaluation_results.json`` in the run directory, as with ``--evaluate``.
+5. Runs the metrics selected in the ``[Evaluation]`` section on that file. The control metrics use a new random split of the test cells, drawn from the random seed and the run index ``i``, so the controls also get a mean and standard deviation. The results are written to ``evaluation_results.json`` in the run directory, as with ``--evaluate``.
 
 After all runs finish, the mean and sample standard deviation (ddof = 1) of each metric are logged, and a summary is written to ``<output directory>/evaluation_range_summary.json``.
 
 Seeding
 ^^^^^^^
 
-The random seed is set once, before the first run, from ``[EXPERIMENT] random seed``, using the same behavior as the other pipeline steps. Each run then draws new noise from the PyTorch random number generator, so the runs differ from one another. The whole set of runs is reproducible: running the same command with the same seed and configuration produces the same ``N`` runs in the same order. An individual run cannot be reproduced on its own by changing the seed.
+The random seed is set once, before the first run, from ``[EXPERIMENT] random seed``, using the same behavior as the other pipeline steps. Each run then draws new noise from the PyTorch random number generator, so the runs differ from one another. The whole set of runs is reproducible: running the same command with the same seed and configuration produces the same ``N`` runs in the same order. An individual run cannot be reproduced on its own by changing the seed. The control split of run ``i`` depends only on the seed and ``i`` (a single ``--evaluate`` uses index 0), so it is the same however many runs are requested.
 
 Output layout
 ^^^^^^^^^^^^^

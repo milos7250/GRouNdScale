@@ -168,7 +168,7 @@ def main(
                 checkpoint=run_cfg.getpath("EXPERIMENT", "checkpoint", fallback=None),
             )
             logger.info(f"Evaluation range run {run}/{evaluate_range}: evaluating...")
-            range_runs.append(data_quality.evaluate(run_cfg))
+            range_runs.append(data_quality.evaluate(run_cfg, run=run))
 
         evaluation_logger.setLevel(old_eval_level)  # restore original logging level
         mmd_logger.setLevel(old_mmd_level)  # restore original logging level
