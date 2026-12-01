@@ -16,10 +16,10 @@ from sklearn.metrics.pairwise import cosine_distances, euclidean_distances
 from sklearn.model_selection import train_test_split
 from umap import UMAP
 
+import randomness
 from evaluation import MMD
 from evaluation.lisi import compute_lisi
 from loggers import setup_logger
-from randomness import random_seed
 
 logger = setup_logger("evaluate")
 
@@ -277,14 +277,14 @@ def compute_RF_AUROC(
     y_fake = np.zeros(fake_cells.shape[0])  # pyright: ignore[reportOptionalSubscript]
 
     # perform PCA
-    pca = PCA(n_components=n_components, random_state=random_seed)
+    pca = PCA(n_components=n_components, random_state=randomness.random_seed)
 
     # split data into training and testing
     X_train, X_test, y_train, y_test = train_test_split(
         sparse.vstack((real_cells, fake_cells), format="csr"),
         np.hstack((y_real, y_fake)),
         test_size=0.3,
-        random_state=random_seed,
+        random_state=randomness.random_seed,
         shuffle=True,
     )
 
@@ -292,7 +292,7 @@ def compute_RF_AUROC(
     X_test = pca.transform(X_test)
 
     # train and test RF
-    rf = RandomForestClassifier(n_estimators=1000, n_jobs=8, random_state=random_seed)
+    rf = RandomForestClassifier(n_estimators=1000, n_jobs=8, random_state=randomness.random_seed)
     rf.fit(X_train, y_train)
     preds = rf.predict_proba(X_test)
     fpr, tpr, _ = metrics.roc_curve(y_test, preds[:, 1])
@@ -312,7 +312,33 @@ def compute_RF_AUROC(
     return roc_auc, plt.gcf()
 
 
-def evaluate(cfg: ConfigParser) -> dict[str, float]:
+def control_split(n_cells: int, seed: int, run: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Split cell indices uniformly at random into two disjoint groups for the control metrics.
+
+    The split is drawn from a dedicated random number generator seeded with ``seed`` and ``run``, so it is reproducible
+    from the seed alone and differs between runs, and the global NumPy random state is left untouched.
+
+    Parameters
+    ----------
+    n_cells
+        Number of cells to split.
+    seed
+        Random seed of the program.
+    run
+        Index of the evaluation run, e.g. the run of ``--evaluate-range`` (0 for a single evaluation).
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        Sorted indices of the two groups, of sizes ``n_cells // 2`` and ``n_cells - n_cells // 2``.
+    """
+    permutation = np.random.default_rng([seed, run]).permutation(n_cells)
+    half = n_cells // 2
+    return np.sort(permutation[:half]), np.sort(permutation[half:])
+
+
+def evaluate(cfg: ConfigParser, run: int = 0) -> dict[str, float]:
     """
     Assess the data quality of the simulated dataset.
 
@@ -327,12 +353,15 @@ def evaluate(cfg: ConfigParser) -> dict[str, float]:
     - Mean integration local inverse Simpson's Index (miLISI).
         iLISI captures the effective number of datatypes (real or simulated) to which datapoints of its local neighborhood belong.
 
-    As a “control” (and to enable calibration of these scores), we also calculated these metrics using two halves of the reference test set.
+    As a “control” (and to enable calibration of these scores), we also calculated these metrics using two random halves
+    of the reference test set, drawn from the random seed and the run index (see `control_split`).
 
     Parameters
     ----------
     cfg
         Parser for config file containing program params.
+    run
+        Index of the evaluation run, which selects the random split of the test set for the control metrics.
 
     Returns
     -------
@@ -345,11 +374,12 @@ def evaluate(cfg: ConfigParser) -> dict[str, float]:
 
     real_cells, fake_cells = read_datasets(cfg)
 
-    # Split the test set into 2 to compute the control metrics
+    # Split the test set at random into 2 to compute the control metrics
     num_rows = real_cells.shape[0]  # pyright: ignore[reportOptionalSubscript]
-    half = num_rows // 2
-    real_cells_ctr1 = real_cells[:half, :]
-    real_cells_ctr2 = real_cells[half:, :]
+    control_group1, control_group2 = control_split(num_rows, randomness.random_seed, run)
+    logger.info(f"Control split: seed {randomness.random_seed}, run {run}")
+    real_cells_ctr1 = real_cells[control_group1, :]
+    real_cells_ctr2 = real_cells[control_group2, :]
 
     if cfg.getboolean("Evaluation", "plot umap") or cfg.getboolean("Evaluation", "compute miLISI"):
         real_embedding, fake_embedding = get_UMAP_embeddings(real_cells, fake_cells)
