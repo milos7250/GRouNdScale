@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from configparser import ConfigParser
 from pathlib import Path
 
@@ -111,11 +112,12 @@ class TestControlSplit:
 
         # The legacy global state is what the MMD bootstrap draws from, so it is what must stay untouched
         np.random.seed(0)  # noqa: NPY002
-        before = np.random.get_state()[1].copy()  # pyright: ignore[reportIndexIssue]  # noqa: NPY002
+        expected = np.random.rand(5)  # noqa: NPY002
+        np.random.seed(0)  # noqa: NPY002
 
         control_split(1000, seed=5, run=1)
 
-        assert np.array_equal(np.random.get_state()[1], before)  # pyright: ignore[reportIndexIssue]  # noqa: NPY002
+        assert np.array_equal(np.random.rand(5), expected)  # noqa: NPY002
 
 
 class TestEvaluateReturnsResults:
@@ -138,6 +140,19 @@ class TestEvaluateReturnsResults:
 
 
 class TestEvaluateControlSplit:
+    @pytest.fixture(autouse=True)
+    def restore_seeds(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+        """These tests set the program seed; restore it and the global random states afterwards."""
+        import random
+
+        import randomness
+
+        monkeypatch.setattr(randomness, "random_seed", randomness.random_seed)
+        numpy_state, python_state = np.random.get_state(), random.getstate()  # noqa: NPY002
+        yield
+        np.random.set_state(numpy_state)  # noqa: NPY002
+        random.setstate(python_state)
+
     def test_control_uses_seeded_random_split(self, cfg: ConfigParser) -> None:
         import randomness
         from evaluation.data_quality import compute_distances, evaluate
