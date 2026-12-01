@@ -52,11 +52,11 @@ Runtime Environment Variables
 
     It is recommended to set the following environment variables before running the CLI commands.
 
-Set the following environment variables to control the number of threads used by OpenMP and TorchInductor. A recommended value is the number of physical CPU cores available on the node. For example, if your node has 8 physical cores, set both variables to 8:
+Set the following environment variables to control the number of threads used by OpenMP and TorchInductor. Set ``TORCHINDUCTOR_COMPILE_THREADS`` to the number of CPU cores available to the job, and ``OMP_NUM_THREADS`` to two fewer (at least 1): training loads its data in two worker processes, which need their own cores. For example, with 8 cores:
 
 .. code-block:: bash
 
-    export OMP_NUM_THREADS=8
+    export OMP_NUM_THREADS=6
     export TORCHINDUCTOR_COMPILE_THREADS=8
 
 TorchInductor, autograd, and Triton caches can be enabled with:
