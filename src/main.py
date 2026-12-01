@@ -137,7 +137,7 @@ def main(
         from factory import get_factory
 
         randomness.set_pytorch_seeds(seed, deterministic)
-        
+
         old_eval_level, old_mmd_level = evaluation_logger.level, mmd_logger.level
         evaluation_logger.setLevel("WARN")  # suppress info messages from evaluation
         mmd_logger.setLevel("WARN")  # suppress info messages from MMD
@@ -172,7 +172,7 @@ def main(
 
         evaluation_logger.setLevel(old_eval_level)  # restore original logging level
         mmd_logger.setLevel(old_mmd_level)  # restore original logging level
-        
+
         data_quality.aggregate_evaluations(range_runs, base_output_dir / "evaluation_range_summary.json")
 
     if benchmark_grn:

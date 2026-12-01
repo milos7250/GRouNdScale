@@ -1,7 +1,6 @@
 import json
-from pathlib import Path
-
 from configparser import ConfigParser
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -110,12 +109,13 @@ class TestControlSplit:
     def test_split_leaves_global_numpy_state_unchanged(self) -> None:
         from evaluation.data_quality import control_split
 
-        np.random.seed(0)
-        before = np.random.get_state()[1].copy()  # pyright: ignore[reportIndexIssue]
+        # The legacy global state is what the MMD bootstrap draws from, so it is what must stay untouched
+        np.random.seed(0)  # noqa: NPY002
+        before = np.random.get_state()[1].copy()  # pyright: ignore[reportIndexIssue]  # noqa: NPY002
 
         control_split(1000, seed=5, run=1)
 
-        assert np.array_equal(np.random.get_state()[1], before)  # pyright: ignore[reportIndexIssue]
+        assert np.array_equal(np.random.get_state()[1], before)  # pyright: ignore[reportIndexIssue]  # noqa: NPY002
 
 
 class TestEvaluateReturnsResults:
@@ -165,9 +165,8 @@ class TestEvaluateControlSplit:
         assert other_run["euclidean_distance_control"] != pytest.approx(first["euclidean_distance_control"])
 
     def test_split_follows_seed_set_after_import(self, cfg: ConfigParser) -> None:
-        from evaluation import data_quality  # imported before the seed is set
-
         import randomness
+        from evaluation import data_quality  # imported before the seed is set
 
         randomness.set_seeds(321)
         results = data_quality.evaluate(cfg, run=1)

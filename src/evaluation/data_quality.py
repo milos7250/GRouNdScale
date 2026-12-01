@@ -483,7 +483,7 @@ def aggregate_evaluations(runs: list[dict[str, float]], output_path: Path) -> No
         Path of the JSON file the summary is written to.
     """
     logger.info(f"Aggregating results from {len(runs)} runs...")
-    
+
     metrics: dict[str, dict[str, float | list[float]]] = {}
     for key in runs[0]:
         values = np.array([run[key] for run in runs], dtype=float)
