@@ -107,12 +107,12 @@ cd GRouNdScale
 ```
 
 Run the locally built image by replacing the Docker Hub image name with
-`groundscale`:
+`groundscale:custom`:
 
 ```bash
 docker run --rm --gpus all \
   -v "$PWD:/data" \
-  groundscale --config /data/configs/causal_gan.cfg --help
+  groundscale:custom --config /data/configs/causal_gan.cfg --help
 ```
 
 ## Data And Configuration

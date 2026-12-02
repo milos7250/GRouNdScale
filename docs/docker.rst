@@ -14,9 +14,9 @@ Option A: Using Pre-built Docker Image (Recommended)
 
 * The ``--gpus all`` flag enables GPU support within the container. Omit if you intend to use CPU only.
 
-Alternatively, you can run the container with the ``--it`` flag to launch an interactive terminal session::
+Alternatively, you can run the container with the ``-it`` flag to launch an interactive terminal session::
 
-   $ docker run -it --gpus all milos7250/groundscale:latest /bin/bash
+   $ docker run -it --rm --gpus all milos7250/groundscale:latest /bin/bash
 
 You're now inside the Docker container with CUDA support, ready to use GRouNdScale!
 
@@ -34,7 +34,7 @@ Option B: Building Docker Image from Dockerfile
    
    $ ./docker/build-docker.sh
 
-   This builds the local ``groundscale`` image from ``docker/Dockerfile``. The
+   This builds the local ``groundscale:custom`` image from ``docker/Dockerfile``. The
    image is based on PyTorch 2.14.0 with CUDA 13.2 and Python 3.12.
 
    .. note::
@@ -43,7 +43,7 @@ Option B: Building Docker Image from Dockerfile
 
 4. Run the Docker container and pass GPU devices::
 
-   $ docker run -itd --name yourusername/groundscale:custom --gpus all groundscale /bin/bash
+   $ docker run -it --rm --gpus all groundscale:custom
 
 Verifying GPU Acceleration
 ^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -10,7 +10,7 @@ To use the CLI, run the ``src/main.py`` script with the desired command and any 
 
 .. note::
 
-    When using the Docker image, replace ``python src/main.py`` with ``docker run --gpus all milos7250/groundscale:latest`` in the commands below. Similarly, when using Apptainer, replace it with ``apptainer run --nv groundscale.sif``. See `Installation <installation.html>`_ for more details.
+    When using the Docker image, replace ``python src/main.py`` with ``docker run -it --rm --gpus all milos7250/groundscale:latest`` in the commands below. Similarly, when using Apptainer, replace it with ``apptainer run --nv groundscale.sif``. See `Installation <installation.html>`_ for more details.
     
 The command requires a configuration file and accepts the following flags:
 

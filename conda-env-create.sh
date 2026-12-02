@@ -52,7 +52,7 @@ conda activate groundscale
 
 # Ask which torch build to install, unless it was given on the command line
 if [[ $torch_flag_given -eq 0 && -t 0 ]]; then
-    read -p "Do you want to install the CPU version of torch? (y/N) " -n 1 -r
+    read -p "GPU-enabled torch is installed by default. Do you want to install the CPU version of torch instead? (y/N) " -n 1 -r
     echo    # move to a new line
     if [[ ${REPLY:-} =~ ^[Yy]$ ]]; then
         install_cpu=1

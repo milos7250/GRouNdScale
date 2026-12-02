@@ -17,6 +17,21 @@ The original implementation of GRouNdScale is described in:
 > Zinati, Y., Takiddeen, A. & Emad, A. GRouNdScale: GRN-guided simulation of single-cell RNA-seq data using causal generative adversarial networks. Nat Commun 15, 4055 (2024). https://doi.org/10.1038/s41467-024-48516-6
 
 
+## System Requirements
+Minimum requirements for training a typical model (1000 TFs, 9000 target genes, 15 TFs per target, batch size 1024,
+on 66,579 cells), measured on an NVIDIA A100. Smaller models can run with less; larger ones need more, mainly GPU
+memory.
+
+| Resource | Minimum | Recommended |
+|---|---|---|
+| GPU | NVIDIA GPU with 16 GB of memory (8 GB with the low-memory settings) | 24 GB or more |
+| CPU | 2 cores | 4-8 cores |
+| RAM | 16 GB | 32 GB |
+| Disk | 20 GB | 50 GB or more |
+
+See the [installation guide](https://milos7250.github.io/GRouNdScale/installation.html#system-requirements) for details.
+
+
 ## Simulated Datasets and Ground Truth GRNs
 Simulated dataset and their underlying ground truth GRNs are available for download on [our website](https://milos7250.github.io/GRouNdScale/benchmarking.html#bonemarrow-paul-et-al-2015).
 

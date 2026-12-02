@@ -24,7 +24,8 @@ PyTorch 2.9.1.
 
    $ ./conda-env-create.sh
 
-The setup script creates the ``groundscale`` environment from
+The setup script will ask you which version of PyTorch to install and whether to
+install developer dependencies. It creates the ``groundscale`` environment from
 ``environment.yml``, installs PyTorch and the first dependency group from
 ``requirements.txt``, installs build-sensitive dependencies from
 ``requirements2.txt``, and applies the required ``arboreto.patch``. It asks
@@ -35,9 +36,7 @@ installed.
 
    $ conda activate groundscale
 
-You're now ready to use GRouNdScale locally. For CPU-only installations, edit
-the PyTorch installation command in ``conda-env-create.sh`` to use the CPU
-index instead of the CUDA 13 index.
+You're now ready to use GRouNdScale locally.
 
 .. admonition:: Troubleshooting
 
