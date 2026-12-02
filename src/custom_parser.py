@@ -122,7 +122,7 @@ def click_options(func: Callable[..., Any]) -> Callable[..., Any]:
             type=click.IntRange(min=2),
             default=None,
             help="Repeat generation and evaluation N times (N >= 2) and report the mean and standard deviation of each "
-            "metric",
+            "metric. Controls use a new random split of the test cells in each run, determined by the random seed.",
         ),
         click.option(
             "--benchmark-grn",
